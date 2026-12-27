@@ -251,7 +251,7 @@ void LinearEncoders::init() {
     if (!command_registered) {
         command_registered = true;
         new ReportCommand("ER", "Encoder/Read", read_encoders, anyState);
-        new ReportCommand("EC", "Encoder/Correction", correction_command, anyState);
+        new ReportCommand("ES", "Encoder/Status", correction_command, anyState);
         new UserCommand("EB", "Encoder/Begin", begin_command, anyState);
         new UserCommand("EE", "Encoder/End", end_command, anyState);
         new UserCommand("EG", "Encoder/Graph", graph_command, anyState);

@@ -177,7 +177,7 @@ static std::string field(const std::string& line, const char* name) {
 static std::string status() {
     Channel out;
     for (ReportCommand* c : ReportCommand::list()) {
-        if (std::string(c->grbl_name) == "EC") {
+        if (std::string(c->grbl_name) == "ES") {
             c->action("", AuthenticationLevel::LEVEL_GUEST, out);
         }
     }

@@ -91,7 +91,7 @@ int main() {
         CHECK(std::string(c->grbl_name) == "ER" && std::string(c->name) == "Encoder/Read" && c->checker == anyState);
 
         c = ReportCommand::list().at(1);
-        CHECK(std::string(c->grbl_name) == "EC" && std::string(c->name) == "Encoder/Correction" && c->checker == anyState);
+        CHECK(std::string(c->grbl_name) == "ES" && std::string(c->name) == "Encoder/Status" && c->checker == anyState);
 
         CHECK(read() == std::vector<std::string> { "[ENC:X mm=0.000 counts=0]" });
         move(12345);  // без опроса: команда берёт свежее значение счётчика
