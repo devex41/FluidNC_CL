@@ -17,7 +17,7 @@ stepping:
 axes:
   shared_stepper_disable_pin: I2SO.0
   x:
-    steps_per_mm: 12800
+    steps_per_mm: 1600
     max_rate_mm_per_min: 200
     acceleration_mm_per_sec2: 20
     max_travel_mm: 135
@@ -41,7 +41,7 @@ axes:
         direction_pin: I2SO.2:low
 
   y:
-    steps_per_mm: 12800
+    steps_per_mm: 1600
     max_rate_mm_per_min: 200
     acceleration_mm_per_sec2: 20
     max_travel_mm: 130
@@ -65,7 +65,7 @@ axes:
         direction_pin: I2SO.6:high
  
   z:
-    steps_per_mm: 12800
+    steps_per_mm: 1600
     max_rate_mm_per_min: 200
     acceleration_mm_per_sec2: 20
     max_travel_mm: 130
