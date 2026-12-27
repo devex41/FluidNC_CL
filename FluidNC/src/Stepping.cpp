@@ -137,11 +137,85 @@ void Stepping::unlimit_all() {
     }
 }
 
+volatile AxisMask Stepping::correction_mask                = 0;
+volatile int32_t  Stepping::correction_target[MAX_N_AXIS]  = { 0 };
+volatile int32_t  Stepping::correction_done[MAX_N_AXIS]    = { 0 };
+volatile uint32_t Stepping::correction_added[MAX_N_AXIS]   = { 0 };
+volatile uint32_t Stepping::correction_skipped[MAX_N_AXIS] = { 0 };
+volatile AxisMask Stepping::moving_mask                    = 0;
+volatile AxisMask Stepping::moving_dir_mask                = 0;
+volatile uint32_t Stepping::homed_count[MAX_N_AXIS]        = { 0 };
+
+void Stepping::note_homed(AxisMask axes) {
+    for (axis_t axis = X_AXIS; axis < Axes::_numberAxis; axis++) {
+        if (bitnum_is_true(axes, axis)) {
+            homed_count[axis] = homed_count[axis] + 1;
+        }
+    }
+}
+
+static const AxisMask NO_DIR_MASK       = 65535;  // should never be this value
+static AxisMask       previous_dir_mask = NO_DIR_MASK;
+
+static const uint32_t IDLE_STEP_HZ = 5000;  // tick rate for correction at rest
+
+// Returns the axes whose motors must be pulsed now.  At most one correction step
+// per axis and tick.  The direction of a moving axis is never changed: a step
+// against the motion is made by skipping a commanded one.
+AxisMask IRAM_ATTR Stepping::apply_correction(AxisMask step_mask, AxisMask& dir_mask) {
+    AxisMask pulse_mask = step_mask;
+    for (axis_t axis = X_AXIS; axis < Axes::_numberAxis; axis++) {
+        if (bitnum_is_false(correction_mask, axis)) {
+            continue;
+        }
+        const int32_t left   = correction_target[axis] - correction_done[axis];
+        const bool    moving = bitnum_is_true(moving_mask, axis);
+        if (!moving) {
+            // The planner does not care about the direction pin of an axis at rest
+            const AxisMask source = left == 0 ? previous_dir_mask : left < 0 ? bitnum_to_mask(axis) : 0;
+            dir_mask              = (dir_mask & ~bitnum_to_mask(axis)) | (source & bitnum_to_mask(axis));
+        }
+        if (left == 0) {
+            continue;
+        }
+        const bool same_dir = bitnum_is_true(dir_mask, axis) == (left < 0);
+        if (bitnum_is_true(step_mask, axis)) {
+            if (same_dir) {
+                continue;  // no free tick, try the next one
+            }
+            clear_bitnum(pulse_mask, axis);
+            correction_skipped[axis] = correction_skipped[axis] + 1;
+        } else {
+            if (!same_dir) {
+                continue;  // wait for a commanded step to skip
+            }
+            set_bitnum(pulse_mask, axis);
+            correction_added[axis] = correction_added[axis] + 1;
+        }
+        correction_done[axis] = correction_done[axis] + (left < 0 ? -1 : 1);
+    }
+    return pulse_mask;
+}
+
+bool IRAM_ATTR Stepping::idle_step() {
+    if (correction_mask && previous_dir_mask != NO_DIR_MASK) {
+        // The last segment can leave any tick period, so set a known one
+        // before a pulse is issued.
+        setTimerPeriod(fStepperTimer / IDLE_STEP_HZ);
+        step(0, previous_dir_mask);
+        unstep();
+    }
+    return false;  // An engine that can stop its timer still does that
+}
+
 void IRAM_ATTR Stepping::step(AxisMask step_mask, AxisMask dir_mask) {
+    // Position correction can change which motors are pulsed, but axis_steps
+    // always follows step_mask.
+    const AxisMask pulse_mask = correction_mask ? apply_correction(step_mask, dir_mask) : step_mask;
+
     // Set the direction pins, but optimize for the common
     // situation where the direction bits haven't changed.
-    static AxisMask previous_dir_mask = 65535;  // should never be this value
-    if (previous_dir_mask == 65535) {
+    if (previous_dir_mask == NO_DIR_MASK) {
         // Set all the direction bits the first time
         previous_dir_mask = ~dir_mask;
     }
@@ -178,6 +252,8 @@ void IRAM_ATTR Stepping::step(AxisMask step_mask, AxisMask dir_mask) {
         if (bitnum_is_true(step_mask, axis)) {
             auto increment = bitnum_is_true(dir_mask, axis) ? -1 : 1;
             axis_steps[axis] += increment;
+        }
+        if (bitnum_is_true(pulse_mask, axis)) {
             for (size_t motor = 0; motor < MAX_MOTORS_PER_AXIS; motor++) {
                 auto m = axis_motors[axis][motor];
                 if (m && !m->blocked && !m->limited) {

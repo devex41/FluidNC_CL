@@ -49,6 +49,8 @@ namespace Machine {
         static motor_pins_t* axis_motors[MAX_N_AXIS][MAX_MOTORS_PER_AXIS];
         static axis_t        _n_active_axes;
 
+        static AxisMask apply_correction(AxisMask step_mask, AxisMask& dir_mask);
+
         static void    startPulseTimer();
         static void    waitDirection();  // Wait for direction delay
         static steps_t axis_steps[MAX_N_AXIS];
@@ -106,6 +108,29 @@ namespace Machine {
 
         static void step(AxisMask step_mask, AxisMask dir_mask);
         static void unstep();
+
+        // Position correction (closed loop).  A controller outside of the step
+        // ISR asks for a number of extra motor steps; step() adds them on ticks
+        // where the axis does not step, or skips commanded steps.  They are not
+        // counted in axis_steps, which stays the commanded position.
+        // The controller writes correction_mask and correction_target, the ISR
+        // writes the rest, so no lock is needed.  All counts are motor steps.
+        static volatile AxisMask correction_mask;                 // axes being corrected; 0 = no effect at all
+        static volatile int32_t  correction_target[MAX_N_AXIS];   // wanted sum of the correction steps
+        static volatile int32_t  correction_done[MAX_N_AXIS];     // sum of the executed ones
+        static volatile uint32_t correction_added[MAX_N_AXIS];    // extra pulses issued
+        static volatile uint32_t correction_skipped[MAX_N_AXIS];  // commanded pulses not issued
+        // Axes that step in the segment being executed and their directions (1 = negative).
+        static volatile AxisMask moving_mask;
+        static volatile AxisMask moving_dir_mask;
+
+        // Corrects axes at rest; called by Stepper::pulse_func when no motion is
+        // running.  Needs an engine that keeps ticking then, i.e. I2S.
+        static bool idle_step();
+
+        // Counts the times that homing has set the position of an axis
+        static volatile uint32_t homed_count[MAX_N_AXIS];
+        static void              note_homed(AxisMask axes);
 
         // Used to stop a motor quickly when a limit switch is hit
         static bool* limit_var(axis_t axis, motor_t motor);

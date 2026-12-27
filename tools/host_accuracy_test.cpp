@@ -11,6 +11,7 @@
 #include "Protocol.h"
 #include "Settings.h"
 #include "System.h"
+#include "fake_stepping.h"
 #include "linear_encoder_module.h"
 #include "model.h"
 

@@ -21,6 +21,7 @@ enum class ExecAlarm : uint8_t {
     ExpanderReset         = 16,
     GCodeError            = 17,
     ProbeHardLimit        = 18,
+    EncoderFault          = 19,  // closed-loop correction lost the linear encoder
 };
 
 extern volatile ExecAlarm lastAlarm;

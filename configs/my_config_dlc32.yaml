@@ -10,7 +10,7 @@ kinematics:
 
 stepping:
   engine: I2S_STATIC
-  idle_ms: 25
+  idle_ms: 255   # драйверы не отключаются: иначе коррекция в остановке не работает. Мотор в простое греется
   pulse_us: 10
   dir_delay_us: 1
   disable_delay_us: 0
@@ -199,7 +199,7 @@ start:
 # Y_DIR I2SO.6
 # BEEPER I2SO.7
 
-# Энкодеры (только чтение, позиция: $ER). Оси без подраздела не опрашиваются.
+# Энкодеры: позиция - $ER, коррекция - $EC. Оси без подраздела не опрашиваются.
 linear_encoders:
   sample_period_us: 500   # 250..5000, общий для всех осей
   x:
@@ -209,3 +209,20 @@ linear_encoders:
     invert: false
     pullup: false
     glitch_ns: 100
+    # Коррекция положения по линейке. Работает после homing ($HX). Числа и смысл - docs/PROJECT.md, раздел 6.
+    # Менять на ходу, до перезапуска: $/linear_encoders/x/fast_correction=true
+    slow_correction: false   # медленная: на ходу и в остановке
+    slow_gain: 5             # 1/с
+    slow_deadband_um: 1
+    slow_max_um_s: 300
+    rest_min_um_s: 100       # в остановке не медленнее
+    rest_reversals: 3        # в остановке не больше смен направления
+    fast_correction: false   # быстрая: только на ходу
+    fast_gain: 100           # 1/с
+    fast_deadband_um: 2
+    fast_max_um_s: 1500
+    reversal_um: 0           # добавить сразу при смене направления; должно быть меньше люфта
+    # Защита: коррекция отключается, станок останавливается, тревога 19
+    max_error_um: 500
+    silence_um: 300          # путь мотора, за который линейка обязана сдвинуться; больше люфта
+    max_correction_um: 5000  # сумма поправок от homing

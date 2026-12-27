@@ -175,7 +175,8 @@ static st_prep_t prep;
 // Stepper shutdown
 void IRAM_ATTR Stepper::stop_stepping() {
     Stepping::unstep();
-    st.step_outbits = 0;
+    st.step_outbits       = 0;
+    Stepping::moving_mask = 0;
 }
 
 #ifdef DEBUG_STEPPER_ISR
@@ -194,9 +195,10 @@ bool IRAM_ATTR Stepper::pulse_func() {
 #ifdef DEBUG_STEPPER_ISR
     isr_count++;
 #endif
-    // This is a precaution in case we get a spurious interrupt
+    // Without motion the only thing to do is to correct the position of axes at rest.
+    // This also covers a spurious interrupt.
     if (!awake) {
-        return false;
+        return Stepping::idle_step();
     }
     auto n_axis = Axes::_numberAxis;
 
@@ -225,9 +227,15 @@ bool IRAM_ATTR Stepper::pulse_func() {
 
             st.dir_outbits = st.exec_block->direction_bits;
             // Adjust Bresenham axis increment counters according to AMASS level.
+            AxisMask moving = 0;
             for (axis_t axis = X_AXIS; axis < n_axis; axis++) {
                 st.steps[axis] = st.exec_block->steps[axis] >> st.exec_segment->amass_level;
+                if (st.steps[axis]) {
+                    set_bitnum(moving, axis);
+                }
             }
+            Stepping::moving_dir_mask = st.dir_outbits;
+            Stepping::moving_mask     = moving;
             // Set real-time spindle output as segment is loaded, just prior to the first step.
             if (spindle_isr_speed_fn) {
                 spindle_isr_speed_fn(spindle, st.exec_segment->spindle_dev_speed);

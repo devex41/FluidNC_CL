@@ -111,6 +111,17 @@ public:
     /* Наибольшее приращение между опросами с begin(); потеря счёта - от LE_PCNT_LIMIT/2. */
     int32_t max_step_counts() const;
 
+    /* ---- задание вместе с положением на каждом опросе (для регулятора) ---- */
+    struct Sample
+    {
+        int32_t ref;   /* ref(arg), прочитанное сразу после счётчика */
+        int32_t pos;   /* положение от begin(), отсчёты; zero() на него не влияет */
+        uint32_t t_us;
+    };
+    /* С этого момента ref(arg) читается на каждом опросе. Замер точности берёт то же задание. */
+    void set_reference(LeReferenceFn ref, int arg);
+    Sample sample() const; /* последний опрос; не из ISR */
+
     /* ---- преобразования ---- */
     float counts_to_mm(int32_t c) const { return (float)c * _cfg.um_per_count * 0.001f; }
     int32_t mm_to_counts(float mm) const { return (int32_t)(mm * 1000.0f / _cfg.um_per_count + (mm >= 0 ? 0.5f : -0.5f)); }
@@ -120,6 +131,8 @@ public:
     static esp_err_t set_sample_period_us(uint32_t period_us); /* >= LE_MIN_PERIOD_US, можно на ходу */
     static uint32_t sample_period_us();
     static LinearEncoderSamplerStats sampler_stats(bool reset);
+    /* Вызывается из задачи опроса после чтения всех энкодеров, вне спинлока; nullptr - выключить. */
+    static void set_sample_hook(void (*hook)());
 
 private:
     static void sampler_callback(void *);
@@ -133,6 +146,7 @@ private:
     LeAccuracy _acc;     /* под общим спинлоком */
     LeReferenceFn _ref = nullptr;
     int _ref_arg = 0;
+    int32_t _ref_raw = 0; /* задание на момент последнего опроса, под спинлоком */
 
     pcnt_unit_handle_t _unit = nullptr;
     pcnt_channel_handle_t _chan[2] = {nullptr, nullptr};

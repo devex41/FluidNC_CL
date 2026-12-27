@@ -313,6 +313,7 @@ namespace Machine {
         //        logArray("mpos becomes", mpos, n_axis);
 
         config->_kinematics->set_homed_mpos(mpos);
+        Stepping::note_homed(_cycleAxes);
 
         mpos = get_mpos();
         //        logArray("mpos transformed", mpos, n_axis);
@@ -358,6 +359,7 @@ namespace Machine {
                     float* mpos = get_mpos();
                     mpos[axis]  = homing->_mpos;
                     config->_kinematics->set_homed_mpos(mpos);
+                    Stepping::note_homed(bitnum_to_mask(axis));
                     if (axisMask == bitnum_to_mask(axis)) {
                         return;
                     }

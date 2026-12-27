@@ -15,6 +15,7 @@ static LinearEncoder *s_enc[LE_MAX_ENCODERS]; /* свободный слот - n
 static esp_timer_handle_t s_timer = nullptr;
 static uint32_t s_period_us = LE_SAMPLE_PERIOD_US;
 static int s_count = 0; /* занятых слотов; меняется только из begin()/end() */
+static void (*volatile s_hook)() = nullptr;
 
 struct StatsAcc
 {
@@ -42,16 +43,20 @@ void LinearEncoder::sampler_callback(void *)
             int raw = 0;
             pcnt_unit_get_count(e->_unit, &raw);
             /* задание - сразу после счётчика, чтобы оба относились к одному моменту */
-            const int32_t ref = e->_acc.active ? e->_ref(e->_ref_arg) : 0;
+            const int32_t ref = e->_ref ? e->_ref(e->_ref_arg) : 0;
             const uint32_t t = (uint32_t)esp_timer_get_time();
             e->_trk.update(raw, t);
             e->_acc.push(ref, e->_trk.pos, t);
             e->_cap.push(e->_trk.pos, t);
             e->_t_us = t;
+            e->_ref_raw = ref;
             e->_pos_raw = e->_trk.pos; /* одиночная 32-битная запись */
         }
         portEXIT_CRITICAL(&s_lock);
     }
+
+    void (*hook)() = s_hook;
+    if (hook) hook();
 
     const uint32_t cb = (uint32_t)esp_timer_get_time() - start;
 
@@ -94,6 +99,24 @@ esp_err_t LinearEncoder::set_sample_period_us(uint32_t period_us)
 }
 
 uint32_t LinearEncoder::sample_period_us() { return s_period_us; }
+
+void LinearEncoder::set_sample_hook(void (*hook)()) { s_hook = hook; }
+
+void LinearEncoder::set_reference(LeReferenceFn ref, int arg)
+{
+    portENTER_CRITICAL(&s_lock);
+    _ref     = ref;
+    _ref_arg = arg;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+LinearEncoder::Sample LinearEncoder::sample() const
+{
+    portENTER_CRITICAL(&s_lock);
+    const Sample s = {_ref_raw, _trk.pos, _t_us};
+    portEXIT_CRITICAL(&s_lock);
+    return s;
+}
 
 LinearEncoderSamplerStats LinearEncoder::sampler_stats(bool reset)
 {

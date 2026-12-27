@@ -4,7 +4,10 @@
 
 ## Стенд
 
-- Шпилька M6 (шаг 1 мм), мотор 200 шагов, микрошаг 1/64: 12800 микрошагов/мм по 0,078 мкм. У шпильки большое биение (сообщил пользователь).
+- Шпилька M6 (шаг 1 мм), мотор 200 шагов, с 2026-12-27 микрошаг **1/8**: 1600 микрошагов/мм по 0,625 мкм. У шпильки большое
+  биение (сообщил пользователь). Все замеры и записи до этого сняты при 1/64 (12800 микрошагов/мм по 0,078 мкм), в том
+  числе график с `max_um` -233 мкм.
+- Плата DLC32 V2.1, ось X, `I2S_STATIC`, `configs/my_config_dlc32.yaml`: `max_rate` 200 мм/мин, ускорение 20 мм/с².
 - Линейка Hymsean 1 мкм.
 - `platformio.ini`: `monitor_speed` должен быть 115200, как консоль в `sdkconfig.esp32dev` (пользователь заменяет у себя).
 
@@ -28,7 +31,18 @@ g++ -std=c++17 -O2 -I tools/fake_fluidnc -I tools/fake_idf -I FluidNC/esp32 tool
 g++ -std=c++17 -O2 -I tools/fake_fluidnc -I tools/fake_idf -I FluidNC/esp32 tools/host_accuracy_test.cpp FluidNC/esp32/linear_encoder_module.cpp FluidNC/esp32/linear_encoder.cpp -o /tmp/a && /tmp/a
 python tools/test_analyze_capture.py
 python tools/test_plot_accuracy.py
+python tools/test_check_correction.py
 ```
+
+Тест коррекции собирается из двух частей: настоящие `Stepping.cpp` и `Stepper.cpp` с моделью движка I2S и каретки
+(`tools/core_model`) и модуль энкодера с подменёнными заголовками. `/tmp/k sweep` печатает ошибки при разных люфтах, усилениях,
+резонансах и подачах.
+```
+R='-std=c++20 -O2 -DHOST -DPOSIX -DMCU="x" -DVARIANT="x" -I tools/core_model -I FluidNC/capture/arduino -I FluidNC/capture -I FluidNC/include -I FluidNC/src'
+for f in tools/core_model/core_model FluidNC/src/Stepping FluidNC/src/Stepper; do g++ $R -c $f.cpp -o /tmp/$(basename $f).o; done
+g++ -std=c++17 -O2 -DFAKE_WITH_STEPPER -I tools/fake_fluidnc -I tools/fake_idf -I tools/core_model -I FluidNC/esp32 tools/host_correction_test.cpp FluidNC/esp32/linear_encoder_module.cpp FluidNC/esp32/linear_encoder.cpp /tmp/core_model.o /tmp/Stepping.o /tmp/Stepper.o -o /tmp/k && /tmp/k
+```
+Ошибка винта в модели взята из графика 2026-12-27, потеря хода при реверсе - 55 мкм (по нему же: в среднем 55, местами 18-106).
 
 ## Замер точности во FluidNC
 
@@ -82,6 +96,42 @@ G90
 4. `$EG`, дождаться `[ENC:X graph end]`, закрыть монитор (Ctrl+C).
 5. `python tools/plot_accuracy.py logs/<файл>.log`.
 
+## Проверка коррекции (этап 6)
+
+Настройки, команды и защита - в `PROJECT.md`, раздел 6. Все команды - из USB-монитора с записью в лог (команды Windows ниже):
+веб-консоль графики не принимает. В конфиге должно быть `idle_ms: 255`. Файл `tools/bench_correction.nc` загрузить во flash через
+веб-интерфейс.
+
+**1. Без силовой части** (питание моторов отключено, USB и линейка подключены). `$SS` - нет строк `ERR`; `$EC` отвечает
+`corr=off`. Затем проверка защиты: каретка стоит, а мотор «едет».
+```
+$/linear_encoders/x/slow_correction=true
+$/linear_encoders/x/fast_correction=true
+$/axes/x/homing/cycle=-1
+$HX
+$EC
+G91
+G1 X1 F100
+```
+`cycle=-1` - homing без движения, до перезапуска. `$EC` должен показать `corr=active`. Пройдено: меньше чем через секунду после
+`G1` - `correction stopped, reason: silence` и `ALARM:19`. Потом перезапуск: `$Bye` (или кнопка сброса платы).
+
+**2. С питанием.** Рука на выключателе питания моторов.
+```
+$HX
+$LocalFS/Run=bench_correction.nc
+```
+Около 6 минут до строки `BENCH end`: прогрев и шесть прогонов по три хода туда-обратно на 10 мм с паузами 2 с, после каждого -
+график. Прогоны: `off`, `slow`, `both` (по нему критерий), `gain60` (`fast_gain` 60), `reversal` (`reversal_um` 30), `f200`.
+Дрожь или гул на ходу в прогонах с быстрой коррекцией - остановить: `!`, затем Ctrl-X или питание.
+
+**3. Оценка:** закрыть монитор, `python tools/check_correction.py logs/<файл>.log`. Печатает `ПРОЙДЕН` или `НЕ ПРОЙДЕН` и сохраняет
+графики. Критерий: `max_um` не больше 20 мкм за весь ход с реверсами; через 1,5 и 2 с после остановки ошибка не больше 2 мкм,
+меняется не больше чем на 2 мкм и поправочные шаги не идут; `avg_um` не больше 5 мкм (рысканье на ходу его поднимает).
+
+Если `both` не прошёл, а `gain60` или `reversal` прошёл, - взять его числа. Чтобы включить коррекцию насовсем: `slow_correction: true` и
+`fast_correction: true` в конфиге, `$Bye`; работать она начинает после `$HX`.
+
 ## Как снять запись
 
 Демо (`src/main.cpp`) при старте несколько секунд замеряет нагрузку, затем выводит CSV; раз в ~5 с - строки `# stat`.
@@ -111,6 +161,7 @@ G90
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" -m pip install numpy matplotlib
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" tools\analyze_capture.py logs\<файл>.log
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" tools\plot_accuracy.py logs\<файл>.log
+& "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" tools\check_correction.py logs\<файл>.log
 ```
 Логи монитора и графики лежат в `logs\`.
 

@@ -6,7 +6,10 @@
 #include <cstdlib>
 #include <string>
 #include "Logging.h"
+#include "Machine/Axes.h"
+#include "Machine/MachineConfig.h"
 #include "Settings.h"
+#include "fake_stepping.h"
 #include "linear_encoder_module.h"
 #include "model.h"
 
@@ -63,6 +66,12 @@ static std::vector<std::string> read() {
     return out.lines;
 }
 
+static std::vector<std::string> status() {
+    Channel out;
+    ReportCommand::list().at(1)->action("", AuthenticationLevel::LEVEL_GUEST, out);
+    return out.lines;
+}
+
 static const Values X_ONLY = { { "x/a_pin", "gpio.18" }, { "x/b_pin", "gpio.19" } };
 
 int main() {
@@ -77,9 +86,12 @@ int main() {
         CHECK(fake_config_error.empty() && fake_warn.empty());
         CHECK(used_units() == 1 && timer_obj.running && timer_obj.period == 500);
         CHECK(h.limits["sample_period_us"].first == 250 && h.limits["sample_period_us"].second == 5000);
-        CHECK(ReportCommand::list().size() == 1);
+        CHECK(ReportCommand::list().size() == 2);
         ReportCommand* c = ReportCommand::list().at(0);
         CHECK(std::string(c->grbl_name) == "ER" && std::string(c->name) == "Encoder/Read" && c->checker == anyState);
+
+        c = ReportCommand::list().at(1);
+        CHECK(std::string(c->grbl_name) == "EC" && std::string(c->name) == "Encoder/Correction" && c->checker == anyState);
 
         CHECK(read() == std::vector<std::string> { "[ENC:X mm=0.000 counts=0]" });
         move(12345);  // без опроса: команда берёт свежее значение счётчика
@@ -89,7 +101,7 @@ int main() {
         CHECK(read() == std::vector<std::string> { "[ENC:X mm=-0.200 counts=-200]" });
 
         m->init();  // повторный init ничего не дублирует
-        CHECK(used_units() == 1 && ReportCommand::list().size() == 1);
+        CHECK(used_units() == 1 && ReportCommand::list().size() == 2);
         delete m;
         CHECK(used_units() == 0 && !timer_obj.running);
         CHECK(read().empty());  // команда без модуля не обращается к удалённому объекту
@@ -148,11 +160,45 @@ int main() {
         delete m;
     }
 
+    // Коррекция: по умолчанию выключена; команда состояния, предупреждение и отказ. Сама она - в host_correction_test
+    {
+        Machine::Axis axis_x;
+        Machine::Axes::_axis[X_AXIS] = &axis_x;
+        Machine::Axes::_numberAxis   = Y_AXIS;
+        Configuration::HandlerBase h;
+        LinearEncoders*            m = load(X_ONLY, &h);
+        const std::string          zeros = " err_um=0.0 added=0 skipped=0 total_um=0.0 fault=none]";
+        CHECK(status() == std::vector<std::string> { "[ENC:X corr=off slow=off fast=off" + zeros });
+        CHECK(fake_warn.empty() && fake_config_error.empty() && Machine::Stepping::correction_mask == 0);
+        CHECK(h.limits["fast_gain"].second == 300 && h.limits["silence_um"].first == 10);
+        delete m;
+
+        Values v             = X_ONLY;
+        v["x/slow_correction"] = "true";
+        m                    = load(v);
+        CHECK(status() == std::vector<std::string> { "[ENC:X corr=no_home slow=on fast=off" + zeros });
+        CHECK(fake_warn.empty() && fake_config_error.empty());
+        delete m;
+
+        Machine::Stepping::_idleMsecs = 25;
+        delete load(v);
+        CHECK(fake_warn.size() == 1);
+        Machine::Stepping::_idleMsecs = 255;
+
+        fake_kinematics_object.core_xy = true;
+        delete load(v);
+        CHECK(fake_config_error.size() == 1);
+        fake_kinematics_object.core_xy = false;
+
+        Machine::Axes::_axis[X_AXIS] = nullptr;
+        Machine::Axes::_numberAxis   = X_AXIS;
+    }
+
     // вторая секция linear_encoders: отклоняется, первая продолжает работать
     {
         LinearEncoders* m1 = load(X_ONLY);
         LinearEncoders* m2 = load({ { "y/a_pin", "gpio.32" }, { "y/b_pin", "gpio.33" } });
-        CHECK(fake_config_error.size() == 1 && used_units() == 1 && ReportCommand::list().size() == 1);
+        CHECK(fake_config_error.size() == 1 && used_units() == 1 && ReportCommand::list().size() == 2);
         CHECK(read().at(0).rfind("[ENC:X ", 0) == 0);
         delete m2;
         CHECK(read().size() == 1);

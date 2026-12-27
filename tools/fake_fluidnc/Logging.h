@@ -6,7 +6,7 @@
 #include <vector>
 #include "Channel.h"
 
-inline std::vector<std::string> fake_info, fake_warn, fake_config_error;
+inline std::vector<std::string> fake_info, fake_warn, fake_error, fake_config_error;
 
 /* В FluidNC setprecision задаёт знаки после точки, поэтому fixed */
 struct fake_precision {
@@ -23,6 +23,7 @@ inline std::ostream& operator<<(std::ostream& s, fake_precision p) { return s <<
     } while (0)
 #define log_info(x) FAKE_LOG(fake_info, x)
 #define log_warn(x) FAKE_LOG(fake_warn, x)
+#define log_error(x) FAKE_LOG(fake_error, x)
 #define log_config_error(x) FAKE_LOG(fake_config_error, x)
 /* Как LogStream в FluidNC: строке, начатой с '[', закрывающая скобка дописывается сама */
 #define log_stream(out, x)                          \

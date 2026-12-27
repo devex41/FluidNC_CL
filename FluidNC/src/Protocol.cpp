@@ -54,6 +54,7 @@ const std::map<ExecAlarm, const char*> AlarmNames = {
     { ExecAlarm::ExpanderReset, "Expander Reset" },
     { ExecAlarm::GCodeError, "GCode Error" },
     { ExecAlarm::ProbeHardLimit, "Probe Hard Limit" },
+    { ExecAlarm::EncoderFault, "Encoder Fault" },
 };
 
 const char* alarmString(ExecAlarm alarmNumber) {
@@ -768,7 +769,7 @@ static void protocol_do_alarm(void* alarmVoid) {
         report_error_message(Message::MustReboot);
         return;
     }
-    if (lastAlarm == ExecAlarm::HardLimit || lastAlarm == ExecAlarm::HardStop) {
+    if (lastAlarm == ExecAlarm::HardLimit || lastAlarm == ExecAlarm::HardStop || lastAlarm == ExecAlarm::EncoderFault) {
         protocol_disable_steppers();
         Homing::set_all_axes_unhomed();
         set_state(State::Critical);  // Set system alarm state
@@ -1485,6 +1486,11 @@ void protocol_do_rt_reset() {
         Stepper::reset();  // Stop stepping immediately, possibly losing position
         protocol_do_alarm((void*)ExecAlarm::AbortCycle);
     } else if (state_is(State::Critical)) {
+        // The alarm left the rest of the job in the planner.  A cycle start
+        // event can be queued behind this one, and in the Idle state it would
+        // run those blocks until the restart event stops them, leaving the
+        // state at Cycle without motion.
+        plan_reset();
         if (Homing::unhomed_axes()) {
             protocol_do_alarm((void*)ExecAlarm::Unhomed);
         } else {
