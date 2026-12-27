@@ -1,0 +1,11 @@
+$EB
+$Heap/Show
+G91
+G1 X10 F100
+G1 X-10
+G1 X10
+G1 X-10
+G1 X10
+G1 X-10
+G90
+$EE

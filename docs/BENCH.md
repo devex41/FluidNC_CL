@@ -13,18 +13,21 @@
 ```
 platformio.ini, CMakeLists.txt, sdkconfig.defaults
 src/CMakeLists.txt, main.cpp (A=GPIO32, B=GPIO33 - примерные)
-src/linear_encoder_tracker.h, linear_encoder_capture.h, linear_encoder_accuracy.h, linear_encoder.h, linear_encoder.cpp   (копии из форка)
+src/linear_encoder_tracker.h, linear_encoder_capture.h, linear_encoder_accuracy.h, linear_encoder_graph.h,
+    linear_encoder.h, linear_encoder.cpp   (копии из форка)
 ```
 Основная копия модуля, тесты и документы - в форке FluidNC: `FluidNC/esp32/linear_encoder*`, `tools/`, `docs/`.
-Для сборки стенда пять файлов выше копируются из `FluidNC/esp32/` в `src/` (`linear_encoder_module.*` не нужен).
+Для сборки стенда шесть файлов выше копируются из `FluidNC/esp32/` в `src/` (`linear_encoder_module.*` не нужен).
 
 Тесты на ПК (из корня форка):
 ```
 g++ -std=c++11 -O2 -I FluidNC/esp32 tools/host_tracker_test.cpp -o /tmp/t && /tmp/t
+g++ -std=c++17 -O2 -I FluidNC/esp32 tools/host_graph_test.cpp -o /tmp/g && /tmp/g
 g++ -std=c++11 -O2 -I tools/fake_idf -I FluidNC/esp32 tools/host_module_test.cpp FluidNC/esp32/linear_encoder.cpp -o /tmp/m && /tmp/m
 g++ -std=c++17 -O2 -I tools/fake_fluidnc -I tools/fake_idf -I FluidNC/esp32 tools/host_encoder_config_test.cpp FluidNC/esp32/linear_encoder_module.cpp FluidNC/esp32/linear_encoder.cpp -o /tmp/c && /tmp/c
 g++ -std=c++17 -O2 -I tools/fake_fluidnc -I tools/fake_idf -I FluidNC/esp32 tools/host_accuracy_test.cpp FluidNC/esp32/linear_encoder_module.cpp FluidNC/esp32/linear_encoder.cpp -o /tmp/a && /tmp/a
 python tools/test_analyze_capture.py
+python tools/test_plot_accuracy.py
 ```
 
 ## Замер точности во FluidNC
@@ -68,6 +71,17 @@ G90
 Пройдено: нет ни одной строки `[ENC:`, движение обычное; ошибка или список `$Grbl/...` в ответ - нормально.
 Потом вернуть конфиг и `$Bye`.
 
+### График ошибки
+
+Нужен USB-монитор с записью в лог (команды Windows - ниже). Открывать его до замера: при открытии плата может
+перезагрузиться (гипотеза), а график живёт в ОЗУ. Все команды отправлять из монитора.
+
+1. Файл `tools/bench_graph.nc` (три хода туда-обратно по 10 мм, ~36 с) загрузить через веб-интерфейс во flash.
+2. `$HX`, `$stepping/idle_ms=255`, затем прогон без замера: `G91`, `G1 X10 F100`, `G1 X-10`, `G90`.
+3. `$LocalFS/Run=bench_graph.nc`, дождаться сводки `[ENC:X max_um=...]`.
+4. `$EG`, дождаться `[ENC:X graph end]`, закрыть монитор (Ctrl+C).
+5. `python tools/plot_accuracy.py logs/<файл>.log`.
+
 ## Как снять запись
 
 Демо (`src/main.cpp`) при старте несколько секунд замеряет нагрузку, затем выводит CSV; раз в ~5 с - строки `# stat`.
@@ -96,6 +110,7 @@ G90
 & "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" device monitor --filter log2file
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" -m pip install numpy matplotlib
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" tools\analyze_capture.py logs\<файл>.log
+& "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" tools\plot_accuracy.py logs\<файл>.log
 ```
 Логи монитора и графики лежат в `logs\`.
 

@@ -6,6 +6,7 @@
  * Оба берутся относительно начала замера. Счёт целочисленный: push() вызывается под спинлоком.
  */
 #include <stdint.h>
+#include "linear_encoder_graph.h"
 
 struct LeAccuracy
 {
@@ -23,10 +24,11 @@ struct LeAccuracy
     uint64_t time_us     = 0;
     uint32_t max_gap_us  = 0; /* самый длинный интервал между отсчётами */
     uint32_t t_last_us   = 0;
+    LeGraph *graph       = nullptr; /* график ошибки, если нужен */
 
     static int64_t scale_q16(double um_per_unit) { return (int64_t)(um_per_unit * 1000.0 * 65536.0 + 0.5); }
 
-    void start(int32_t ref, int32_t pos, uint32_t t_us, int64_t ref_scale_q16, int64_t pos_scale_q16)
+    void start(int32_t ref, int32_t pos, uint32_t t_us, int64_t ref_scale_q16, int64_t pos_scale_q16, LeGraph *g = nullptr)
     {
         *this      = LeAccuracy();
         ref_scale  = ref_scale_q16;
@@ -35,6 +37,11 @@ struct LeAccuracy
         pos0 = pos_last = pos;
         t_last_us  = t_us;
         active     = true;
+        graph      = g;
+        if (graph) {
+            graph->reset();
+            graph->push(0, ref, 0);
+        }
     }
 
     void push(int32_t ref, int32_t pos, uint32_t t_us)
@@ -58,6 +65,7 @@ struct LeAccuracy
         t_last_us = t_us;
         ref_last  = ref;
         pos_last  = pos;
+        if (graph) graph->push(time_us, ref, err);
     }
 
     float max_err_um() const { return (float)max_err_nm * 0.001f; }

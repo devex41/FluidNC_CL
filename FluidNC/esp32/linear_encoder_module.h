@@ -25,6 +25,19 @@ public:
     LinearEncoder _encoder;
     float         _measured_steps_per_mm = 0;  // steps_per_mm when the measurement began
 
+    LeGraph  _graph;  // error graph of the last measurement
+    void*    _graph_mem   = nullptr;
+    uint32_t _graph_bytes = 0;
+
+    LinearEncoderAxis() = default;
+    ~LinearEncoderAxis();
+
+    LinearEncoderAxis(const LinearEncoderAxis&)            = delete;
+    LinearEncoderAxis& operator=(const LinearEncoderAxis&) = delete;
+
+    // Call only while no measurement is writing the graph
+    bool resize_graph(uint32_t bytes);
+
     void group(Configuration::HandlerBase& handler) override;
 };
 
@@ -48,9 +61,14 @@ public:
     void begin_measurement(Channel& out);
     void end_measurement(Channel& out);
 
+    // Writes the error graph of the last measurement as CSV rows
+    void print_graph(Channel& out);
+
 private:
     void start_axis(axis_t axis);
+    bool measurable(axis_t axis) const;
 
     LinearEncoderAxis* _axis[MAX_N_AXIS] = {};
     uint32_t           _sample_period_us = LE_SAMPLE_PERIOD_US;
+    uint32_t           _graph_kb         = 16;  // shared by the measured axes
 };

@@ -10,6 +10,7 @@
 #include "State.h"     // state_is
 #include "System.h"    // get_axis_steps, sys
 
+#include <cstdlib>  // malloc
 #include <cstring>
 
 namespace {
@@ -57,6 +58,13 @@ namespace {
         }
         return Error::Ok;
     }
+
+    Error graph_command(const char* value, AuthenticationLevel auth_level, Channel& out) {
+        if (instance) {
+            instance->print_graph(out);
+        }
+        return Error::Ok;
+    }
 }
 
 void LinearEncoderAxis::group(Configuration::HandlerBase& handler) {
@@ -93,11 +101,33 @@ void LinearEncoderAxis::group(Configuration::HandlerBase& handler) {
     handler.item("glitch_ns", _glitch_ns, 0, 12700);
 }
 
+LinearEncoderAxis::~LinearEncoderAxis() {
+    _encoder.end();  // the sampler must not write the graph any more
+    resize_graph(0);
+}
+
+bool LinearEncoderAxis::resize_graph(uint32_t bytes) {
+    if (bytes != _graph_bytes) {
+        _graph.detach();
+        free(_graph_mem);
+        _graph_mem   = bytes ? malloc(bytes) : nullptr;
+        _graph_bytes = _graph_mem ? bytes : 0;
+        _graph.attach(_graph_mem, _graph_bytes);
+    }
+    return _graph_bytes == bytes;
+}
+
 void LinearEncoders::group(Configuration::HandlerBase& handler) {
     // @config sample_period_us
     // @default 500
     // How often the hardware counters are read, common to all axes.
     handler.item("sample_period_us", _sample_period_us, LE_MIN_PERIOD_US, 5000);
+
+    // @config graph_kb
+    // @default 16
+    // RAM in KiB for the error graph ($EG), shared by the measured axes. It is
+    // allocated by $EB. 0 disables the graph.
+    handler.item("graph_kb", _graph_kb, 0, 48);
 
     for (axis_t axis = X_AXIS; axis < MAX_N_AXIS; ++axis) {
         handler.section(axis_name(axis), _axis[axis]);
@@ -115,6 +145,7 @@ void LinearEncoders::init() {
         new ReportCommand("ER", "Encoder/Read", read_encoders, anyState);
         new UserCommand("EB", "Encoder/Begin", begin_command, anyState);
         new UserCommand("EE", "Encoder/End", end_command, anyState);
+        new UserCommand("EG", "Encoder/Graph", graph_command, anyState);
     }
 
     esp_err_t err = LinearEncoder::set_sample_period_us(_sample_period_us);
@@ -187,7 +218,23 @@ void LinearEncoders::report(Channel& out) {
     }
 }
 
+bool LinearEncoders::measurable(axis_t axis) const {
+    return _axis[axis] && _axis[axis]->_encoder.running() && axis < Machine::Axes::_numberAxis && Machine::Axes::_axis[axis];
+}
+
 void LinearEncoders::begin_measurement(Channel& out) {
+    uint32_t count = 0;
+    for (axis_t axis = X_AXIS; axis < MAX_N_AXIS; ++axis) {
+        LeAccuracy discarded;
+        if (_axis[axis]) {
+            // Detach the sampler from the graph before its buffer may be replaced
+            _axis[axis]->_encoder.stop_accuracy(discarded);
+        }
+        count += measurable(axis);
+    }
+    // Multiple of 4: the buffer starts with 32-bit positions
+    const uint32_t graph_bytes = count ? (_graph_kb * 1024 / count) & ~3u : 0;
+
     bool any = false;
     for (axis_t axis = X_AXIS; axis < MAX_N_AXIS; ++axis) {
         LinearEncoderAxis* a = _axis[axis];
@@ -198,14 +245,22 @@ void LinearEncoders::begin_measurement(Channel& out) {
             log_stream(out, "[ENC:" << axis_name(axis) << " no such axis in axes:");
             continue;
         }
+        const bool graph_ok       = a->resize_graph(graph_bytes);
         a->_measured_steps_per_mm = Machine::Axes::_axis[axis]->_stepsPerMm;
-        esp_err_t err             = a->_encoder.start_accuracy(read_axis_steps, int(axis), 1000.0 / a->_measured_steps_per_mm);
+        esp_err_t err             = a->_encoder.start_accuracy(
+            read_axis_steps, int(axis), 1000.0 / a->_measured_steps_per_mm, graph_bytes && graph_ok ? &a->_graph : nullptr);
         if (err != ESP_OK) {
             log_stream(out, "[ENC:" << axis_name(axis) << " start failed, error " << int(err));
             continue;
         }
         any = true;
-        log_stream(out, "[ENC:" << axis_name(axis) << " measuring");
+        if (!graph_ok) {
+            log_stream(out, "[ENC:" << axis_name(axis) << " measuring, no memory for graph");
+        } else if (graph_bytes) {
+            log_stream(out, "[ENC:" << axis_name(axis) << " measuring graph_points=" << a->_graph.capacity());
+        } else {
+            log_stream(out, "[ENC:" << axis_name(axis) << " measuring");
+        }
     }
     if (!any) {
         log_stream(out, "[ENC:none");
@@ -225,6 +280,7 @@ void LinearEncoders::end_measurement(Channel& out) {
             log_stream(out, "[ENC:" << axis_name(axis) << " not measuring");
             continue;
         }
+        a->_graph.finish();
         const float spm     = a->_measured_steps_per_mm;
         const float at_mm   = float(r.ref_at_max) / spm;  // same frame as MPos
         const float cmd_mm  = float(r.ref_last - r.ref0) / spm;
@@ -235,6 +291,41 @@ void LinearEncoders::end_measurement(Channel& out) {
                            << r.avg_abs_um() << " at_mm=" << setprecision(3) << at_mm << " cmd_mm=" << setprecision(3) << cmd_mm
                            << " enc_mm=" << setprecision(3) << enc_mm << " samples=" << r.samples << " time_s=" << setprecision(1)
                            << seconds << " max_gap_us=" << r.max_gap_us);
+    }
+    if (!any) {
+        log_stream(out, "[ENC:none");
+    }
+}
+
+void LinearEncoders::print_graph(Channel& out) {
+    bool any = false;
+    for (axis_t axis = X_AXIS; axis < MAX_N_AXIS; ++axis) {
+        LinearEncoderAxis* a = _axis[axis];
+        if (!a || !a->_encoder.running()) {
+            continue;
+        }
+        any = true;
+        if (a->_encoder.accuracy_active()) {
+            log_stream(out, "[ENC:" << axis_name(axis) << " measuring, send $EE first");
+            continue;
+        }
+        const uint32_t points = a->_graph.size();
+        if (!points) {
+            log_stream(out, "[ENC:" << axis_name(axis) << " no graph");
+            continue;
+        }
+        log_stream(out, "[ENC:" << axis_name(axis) << " graph points=" << points << " window_ms=" << a->_graph.window_us() / 1000);
+        const float spm = a->_measured_steps_per_mm;
+        for (uint32_t i = 0; i < points && !sys.abort(); i++) {
+            // point number, commanded position (MPos frame) in mm, error in um
+            log_stream(out,
+                       "GR," << axis_name(axis) << "," << i << "," << setprecision(3) << float(a->_graph.ref(i)) / spm << ","
+                             << a->_graph.err_um(i));
+            if (i % 64 == 63) {
+                protocol_execute_realtime();  // keep status reports and reset working
+            }
+        }
+        log_stream(out, "[ENC:" << axis_name(axis) << " graph end");
     }
     if (!any) {
         log_stream(out, "[ENC:none");

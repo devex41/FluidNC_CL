@@ -314,7 +314,7 @@ int32_t LinearEncoder::capture_start_counts() const
     return (int32_t)((uint32_t)_cap.first_pos() - (uint32_t)_origin);
 }
 
-esp_err_t LinearEncoder::start_accuracy(LeReferenceFn ref, int arg, double ref_um_per_unit)
+esp_err_t LinearEncoder::start_accuracy(LeReferenceFn ref, int arg, double ref_um_per_unit, LeGraph *graph)
 {
     if (!_running) return ESP_ERR_INVALID_STATE;
     if (!ref || !(ref_um_per_unit > 0.0)) return ESP_ERR_INVALID_ARG;
@@ -327,7 +327,7 @@ esp_err_t LinearEncoder::start_accuracy(LeReferenceFn ref, int arg, double ref_u
     int raw  = 0;
     pcnt_unit_get_count(_unit, &raw);
     const int32_t r = ref(arg);
-    _acc.start(r, _trk.peek(raw), (uint32_t)esp_timer_get_time(), ref_scale, pos_scale);
+    _acc.start(r, _trk.peek(raw), (uint32_t)esp_timer_get_time(), ref_scale, pos_scale, graph);
     portEXIT_CRITICAL(&s_lock);
     return ESP_OK;
 }

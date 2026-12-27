@@ -102,9 +102,11 @@ public:
 
     /* ---- ошибка "задание - линейка" на каждом опросе ---- */
     /* ref(arg) читается в тот же момент, что и счётчик. Повторный вызов начинает замер заново. */
-    esp_err_t start_accuracy(LeReferenceFn ref, int arg, double ref_um_per_unit);
+    /* graph (необязателен) пишется на каждом опросе; читать и менять его - только после stop_accuracy(). */
+    esp_err_t start_accuracy(LeReferenceFn ref, int arg, double ref_um_per_unit, LeGraph *graph = nullptr);
     /* Добавить последний отсчёт и забрать итог; false - замер не шёл. */
     bool stop_accuracy(LeAccuracy &result);
+    bool accuracy_active() const { return _acc.active; } /* из той же задачи, что start/stop */
 
     /* Наибольшее приращение между опросами с begin(); потеря счёта - от LE_PCNT_LIMIT/2. */
     int32_t max_step_counts() const;

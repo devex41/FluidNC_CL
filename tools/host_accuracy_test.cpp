@@ -88,8 +88,10 @@ int main() {
     h.values = { { "x/a_pin", "gpio.18" }, { "x/b_pin", "gpio.19" } };
     m->group(h);
     m->init();
-    CHECK(UserCommand::list().size() == 2);
+    CHECK(UserCommand::list().size() == 3);
     CHECK(std::string(UserCommand::list()[0]->name) == "Encoder/Begin" && std::string(UserCommand::list()[1]->name) == "Encoder/End");
+    CHECK(std::string(UserCommand::list()[2]->name) == "Encoder/Graph");
+    CHECK(run("EG") == std::vector<std::string> { "[ENC:X no graph]" });
 
     CHECK(run("EE") == std::vector<std::string> { "[ENC:X not measuring]" });
 
@@ -97,7 +99,8 @@ int main() {
     fake_axis_steps[X_AXIS] = 64000;  // MPos 5.000
     move(250);
     advance(500);
-    CHECK(run("EB") == std::vector<std::string> { "[ENC:X measuring]" });
+    CHECK(run("EB") == std::vector<std::string> { "[ENC:X measuring graph_points=2730]" });
+    CHECK(run("EG") == std::vector<std::string> { "[ENC:X measuring, send $EE first]" });
     int enc = 0;
     for (int um = 1; um <= 1000; um++) {
         fake_axis_steps[X_AXIS] = 64000 + (um * 128 + 5) / 10;  // 12.8 шага на мкм
@@ -113,6 +116,18 @@ int main() {
     CHECK(has(r[0], "cmd_mm=1.000") && has(r[0], "enc_mm=0.998"));
     CHECK(has(r[0], "samples=1001") && has(r[0], "time_s=0.5") && has(r[0], "max_gap_us=500"));
     CHECK(run("EE") == std::vector<std::string> { "[ENC:X not measuring]" });
+
+    // График того же замера: 500 мс по 10 мс, максимум на месте
+    {
+        const auto g = run("EG");
+        CHECK(g.size() == 51 + 2 && g.front() == "[ENC:X graph points=51 window_ms=10]" && g.back() == "[ENC:X graph end]");
+        int peaks = 0;
+        for (const auto& line : g) {
+            peaks += line == "GR,X,24,5.499,20" || line == "GR,X,25,5.500,20";
+        }
+        CHECK(peaks == 1);
+        CHECK(run("EG") == g);  // повторный вывод тот же
+    }
 
     // Повторный $EB начинает заново; выброс между опросами не виден, на опросе - виден
     run("EB");
@@ -148,8 +163,31 @@ int main() {
     Machine::Axes::_numberAxis = X_AXIS;
     CHECK((run("EB") == std::vector<std::string> { "[ENC:X no such axis in axes:]", "[ENC:none]" }));
 
+    // graph_kb: 0 - замер без графика; две оси делят буфер
+    Machine::Axes::_numberAxis = Y_AXIS;
     delete m;
-    CHECK(run("EB").empty() && run("EE").empty());
+    CHECK(run("EB").empty() && run("EE").empty() && run("EG").empty());
+
+    for (const char* kb : { "0", "16" }) {
+        auto* n = static_cast<LinearEncoders*>(ConfigurableModuleFactory::builders().at("linear_encoders")());
+        Configuration::HandlerBase h2;
+        h2.values = { { "graph_kb", kb },           { "x/a_pin", "gpio.18" }, { "x/b_pin", "gpio.19" },
+                      { "y/a_pin", "gpio.21" }, { "y/b_pin", "gpio.22" } };
+        n->group(h2);
+        n->init();
+        Machine::Axis axis_y;
+        axis_y._stepsPerMm           = 80.0f;
+        Machine::Axes::_axis[Y_AXIS] = &axis_y;
+        Machine::Axes::_numberAxis   = Z_AXIS;
+        const bool off               = std::string(kb) == "0";
+        const auto b                 = run("EB");
+        CHECK(b.size() == 2 && b[0] == (off ? "[ENC:X measuring]" : "[ENC:X measuring graph_points=1364]"));
+        advance(500);
+        run("EE");
+        CHECK(run("EG").size() == (off ? 2u : 6u));  // на ось: заголовок, точка, конец
+        delete n;
+        Machine::Axes::_axis[Y_AXIS] = nullptr;
+    }
     CHECK(fake_lock_depth == 0);
     printf(fails ? "\nACCURACY TESTS FAILED (%d)\n" : "\nACCURACY TESTS PASSED\n", fails);
     return fails ? 1 : 0;
