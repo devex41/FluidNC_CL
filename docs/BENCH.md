@@ -13,22 +13,23 @@
 ```
 platformio.ini, CMakeLists.txt, sdkconfig.defaults
 src/CMakeLists.txt, main.cpp (A=GPIO32, B=GPIO33 - примерные)
-src/linear_encoder_tracker.h, linear_encoder_capture.h, linear_encoder.h, linear_encoder.cpp
-tools/host_tracker_test.cpp, host_module_test.cpp, fake_idf/, analyze_capture.py, test_analyze_capture.py
-CLAUDE.md
-docs/PROJECT.md, STATE.md, BENCH.md, WORKFLOW.md
+src/linear_encoder_tracker.h, linear_encoder_capture.h, linear_encoder.h, linear_encoder.cpp   (копии из форка)
 ```
-Тесты на ПК:
+Основная копия модуля, тесты и документы - в форке FluidNC: `FluidNC/esp32/linear_encoder*`, `tools/`, `docs/`.
+Для сборки стенда четыре файла выше копируются из `FluidNC/esp32/` в `src/` (`linear_encoder_module.*` не нужен).
+
+Тесты на ПК (из корня форка):
 ```
-g++ -std=c++11 -O2 -I src tools/host_tracker_test.cpp -o /tmp/t && /tmp/t
-g++ -std=c++11 -O2 -I tools/fake_idf -I src tools/host_module_test.cpp src/linear_encoder.cpp -o /tmp/m && /tmp/m
+g++ -std=c++11 -O2 -I FluidNC/esp32 tools/host_tracker_test.cpp -o /tmp/t && /tmp/t
+g++ -std=c++11 -O2 -I tools/fake_idf -I FluidNC/esp32 tools/host_module_test.cpp FluidNC/esp32/linear_encoder.cpp -o /tmp/m && /tmp/m
+g++ -std=c++17 -O2 -I tools/fake_fluidnc -I tools/fake_idf -I FluidNC/esp32 tools/host_encoder_config_test.cpp FluidNC/esp32/linear_encoder_module.cpp FluidNC/esp32/linear_encoder.cpp -o /tmp/c && /tmp/c
 python tools/test_analyze_capture.py
 ```
 
 ## Как снять запись
 
 Демо (`src/main.cpp`) при старте несколько секунд замеряет нагрузку, затем выводит CSV; раз в ~5 с - строки `# stat`.
-После сдвига на 50 мкм оно пишет каждый опрос в буфер: 16384 отсчёта = 4,1 с при 250 мкс (из них до 0,5 с предыстории), 64 КБ.
+После сдвига на 50 мкм оно пишет каждый опрос в буфер: 16384 отсчёта = 4,1 с при 250 мкс (демо задаёт этот период само; из них до 0,5 с предыстории), 64 КБ.
 Потом молча выгружает блок `# capture` и снова ждёт сдвига.
 
 ## Как разобрать запись

@@ -199,4 +199,13 @@ start:
 # Y_DIR I2SO.6
 # BEEPER I2SO.7
 
-
+# Энкодеры (только чтение, позиция: $ER). Оси без подраздела не опрашиваются.
+linear_encoders:
+  sample_period_us: 500   # 250..5000, общий для всех осей
+  x:
+    a_pin: gpio.18
+    b_pin: gpio.19
+    um_per_count: 1.0
+    invert: false
+    pullup: true
+    glitch_ns: 100

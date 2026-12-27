@@ -1,0 +1,51 @@
+// Use of this source code is governed by a GPLv3 license that can be found in the LICENSE file.
+
+// Read-only linear encoder feedback inside FluidNC.
+// The object exists only if the config file has a linear_encoders: section,
+// so without that section nothing is configured and no command is added.
+
+#pragma once
+
+#include "Config.h"
+#include "Module.h"
+#include "Channel.h"
+#include "Pin.h"
+#include "linear_encoder.h"
+
+// One axis subsection, e.g. linear_encoders/x
+class LinearEncoderAxis : public Configuration::Configurable {
+public:
+    Pin      _a_pin;
+    Pin      _b_pin;
+    float    _um_per_count = 1.0f;
+    bool     _invert       = false;
+    bool     _pullup       = true;
+    uint32_t _glitch_ns    = 100;
+
+    LinearEncoder _encoder;
+
+    void group(Configuration::HandlerBase& handler) override;
+};
+
+class LinearEncoders : public ConfigurableModule {
+public:
+    LinearEncoders(const char* name) : ConfigurableModule(name) {}
+
+    LinearEncoders(const LinearEncoders&)            = delete;
+    LinearEncoders& operator=(const LinearEncoders&) = delete;
+
+    ~LinearEncoders();
+
+    void group(Configuration::HandlerBase& handler) override;
+    void init() override;
+    void deinit() override;
+
+    // Writes one line per configured axis
+    void report(Channel& out);
+
+private:
+    void start_axis(axis_t axis);
+
+    LinearEncoderAxis* _axis[MAX_N_AXIS] = {};
+    uint32_t           _sample_period_us = LE_SAMPLE_PERIOD_US;
+};

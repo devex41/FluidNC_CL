@@ -1,0 +1,177 @@
+// Use of this source code is governed by a GPLv3 license that can be found in the LICENSE file.
+
+#include "linear_encoder_module.h"
+
+#include "Error.h"
+#include "Logging.h"
+#include "Machine/Axes.h"
+#include "Settings.h"  // ReportCommand, anyState
+
+#include <cstring>
+
+namespace {
+    // The instance that $Encoder/Read reads from
+    LinearEncoders* instance           = nullptr;
+    bool            command_registered = false;
+
+    const char* axis_name(axis_t axis) {
+        return Machine::Axes::axisName(axis);
+    }
+
+    // Pure report: runs while the machine is moving, does not wait for the planner
+    Error read_encoders(const char* value, AuthenticationLevel auth_level, Channel& out) {
+        if (instance) {
+            instance->report(out);
+        }
+        return Error::Ok;
+    }
+}
+
+void LinearEncoderAxis::group(Configuration::HandlerBase& handler) {
+    // @config a_pin
+    // @default NO_PIN
+    // @pin_attributes input
+    // Encoder channel A. Must be a native GPIO. Pin attributes are ignored here.
+    handler.item("a_pin", _a_pin);
+
+    // @config b_pin
+    // @default NO_PIN
+    // @pin_attributes input
+    // Encoder channel B. Must be a native GPIO. Pin attributes are ignored here.
+    handler.item("b_pin", _b_pin);
+
+    // @config um_per_count
+    // @default 1.0
+    // Distance in micrometers of one count after x4 quadrature decoding.
+    handler.item("um_per_count", _um_per_count, 0.001f, 1000.0f);
+
+    // @config invert
+    // @default false
+    // Reverses the counting direction.
+    handler.item("invert", _invert);
+
+    // @config pullup
+    // @default true
+    // Internal pull-ups on A and B (input-only GPIOs have none).
+    handler.item("pullup", _pullup);
+
+    // @config glitch_ns
+    // @default 100
+    // Hardware glitch filter: shorter pulses are ignored. 0 disables it.
+    handler.item("glitch_ns", _glitch_ns, 0, 12700);
+}
+
+void LinearEncoders::group(Configuration::HandlerBase& handler) {
+    // @config sample_period_us
+    // @default 500
+    // How often the hardware counters are read, common to all axes.
+    handler.item("sample_period_us", _sample_period_us, LE_MIN_PERIOD_US, 5000);
+
+    for (axis_t axis = X_AXIS; axis < MAX_N_AXIS; ++axis) {
+        handler.section(axis_name(axis), _axis[axis]);
+    }
+}
+
+void LinearEncoders::init() {
+    if (instance && instance != this) {
+        log_config_error("Only one linear_encoders: section is allowed");
+        return;
+    }
+    instance = this;
+    if (!command_registered) {
+        command_registered = true;
+        new ReportCommand("ER", "Encoder/Read", read_encoders, anyState);
+    }
+
+    esp_err_t err = LinearEncoder::set_sample_period_us(_sample_period_us);
+    if (err != ESP_OK) {
+        log_config_error("Linear encoders: cannot set sample period, error " << int(err));
+        return;
+    }
+    log_info("Linear encoders: sample period " << _sample_period_us << " us");
+
+    for (axis_t axis = X_AXIS; axis < MAX_N_AXIS; ++axis) {
+        start_axis(axis);
+    }
+}
+
+void LinearEncoders::start_axis(axis_t axis) {
+    LinearEncoderAxis* a = _axis[axis];
+    if (!a || a->_encoder.running()) {
+        return;
+    }
+    if (a->_a_pin.undefined() && a->_b_pin.undefined()) {
+        log_info("Linear encoder " << axis_name(axis) << ": no pins, disabled");
+        return;
+    }
+
+    auto wanted = Pin::Capabilities::Input | Pin::Capabilities::Native;
+    if (a->_a_pin.undefined() || a->_b_pin.undefined() || !a->_a_pin.capabilities().has(wanted) || !a->_b_pin.capabilities().has(wanted)) {
+        log_config_error("Linear encoder " << axis_name(axis) << ": a_pin and b_pin must both be input GPIOs");
+        return;
+    }
+    if (strchr(a->_a_pin.name(), ':') || strchr(a->_b_pin.name(), ':')) {
+        log_warn("Linear encoder " << axis_name(axis) << ": pin attributes are ignored, use invert: and pullup:");
+    }
+
+    LinearEncoderConfig cfg;
+    cfg.pin_a        = a->_a_pin.getNative(wanted);
+    cfg.pin_b        = a->_b_pin.getNative(wanted);
+    cfg.um_per_count = a->_um_per_count;
+    cfg.invert       = a->_invert;
+    cfg.pullup       = a->_pullup;
+    cfg.glitch_ns    = a->_glitch_ns;
+
+    esp_err_t err = a->_encoder.begin(cfg);
+    if (err != ESP_OK) {
+        log_config_error("Linear encoder " << axis_name(axis) << ": start failed, error " << int(err));
+        return;
+    }
+    log_info("Linear encoder " << axis_name(axis) << " A:" << a->_a_pin.name() << " B:" << a->_b_pin.name()
+                               << " um/count:" << a->_um_per_count << (a->_invert ? " inverted" : ""));
+}
+
+void LinearEncoders::report(Channel& out) {
+    bool any = false;
+    for (axis_t axis = X_AXIS; axis < MAX_N_AXIS; ++axis) {
+        LinearEncoderAxis* a = _axis[axis];
+        if (!a || (a->_a_pin.undefined() && a->_b_pin.undefined())) {
+            continue;
+        }
+        any = true;
+        if (!a->_encoder.running()) {
+            log_stream(out, "[ENC:" << axis_name(axis) << " not running");
+            continue;
+        }
+        // One reading for both fields, so they always agree
+        const int32_t counts = a->_encoder.counts_now();
+        // LogStream appends the closing ] itself
+        log_stream(out, "[ENC:" << axis_name(axis) << " mm=" << setprecision(3) << a->_encoder.counts_to_mm(counts) << " counts=" << counts);
+    }
+    if (!any) {
+        log_stream(out, "[ENC:none");
+    }
+}
+
+void LinearEncoders::deinit() {
+    for (axis_t axis = X_AXIS; axis < MAX_N_AXIS; ++axis) {
+        if (_axis[axis]) {
+            _axis[axis]->_encoder.end();
+        }
+    }
+}
+
+LinearEncoders::~LinearEncoders() {
+    deinit();
+    for (axis_t axis = X_AXIS; axis < MAX_N_AXIS; ++axis) {
+        delete _axis[axis];
+    }
+    if (instance == this) {
+        instance = nullptr;
+    }
+}
+
+// Configuration registration
+namespace {
+    ConfigurableModuleFactory::InstanceBuilder<LinearEncoders> registration("linear_encoders");
+}
