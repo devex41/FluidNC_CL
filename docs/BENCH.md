@@ -13,17 +13,32 @@
 ```
 platformio.ini, CMakeLists.txt, sdkconfig.defaults
 src/CMakeLists.txt, main.cpp (A=GPIO32, B=GPIO33 - примерные)
-src/linear_encoder_tracker.h, linear_encoder_capture.h, linear_encoder.h, linear_encoder.cpp   (копии из форка)
+src/linear_encoder_tracker.h, linear_encoder_capture.h, linear_encoder_accuracy.h, linear_encoder.h, linear_encoder.cpp   (копии из форка)
 ```
 Основная копия модуля, тесты и документы - в форке FluidNC: `FluidNC/esp32/linear_encoder*`, `tools/`, `docs/`.
-Для сборки стенда четыре файла выше копируются из `FluidNC/esp32/` в `src/` (`linear_encoder_module.*` не нужен).
+Для сборки стенда пять файлов выше копируются из `FluidNC/esp32/` в `src/` (`linear_encoder_module.*` не нужен).
 
 Тесты на ПК (из корня форка):
 ```
 g++ -std=c++11 -O2 -I FluidNC/esp32 tools/host_tracker_test.cpp -o /tmp/t && /tmp/t
 g++ -std=c++11 -O2 -I tools/fake_idf -I FluidNC/esp32 tools/host_module_test.cpp FluidNC/esp32/linear_encoder.cpp -o /tmp/m && /tmp/m
 g++ -std=c++17 -O2 -I tools/fake_fluidnc -I tools/fake_idf -I FluidNC/esp32 tools/host_encoder_config_test.cpp FluidNC/esp32/linear_encoder_module.cpp FluidNC/esp32/linear_encoder.cpp -o /tmp/c && /tmp/c
+g++ -std=c++17 -O2 -I tools/fake_fluidnc -I tools/fake_idf -I FluidNC/esp32 tools/host_accuracy_test.cpp FluidNC/esp32/linear_encoder_module.cpp FluidNC/esp32/linear_encoder.cpp -o /tmp/a && /tmp/a
 python tools/test_analyze_capture.py
+```
+
+## Замер точности во FluidNC
+
+Команды и поля сводки - в `PROJECT.md`, раздел 9. На время замера в конфиге `stepping: idle_ms: 255`: при `25` драйверы
+отключаются в остановке, и ротор может сместиться (гипотеза), что попадёт в ошибку.
+
+```
+$EB
+G91
+G1 X10 F100
+G1 X-10 F100
+G90
+$EE
 ```
 
 ## Как снять запись

@@ -5,7 +5,10 @@
 #include "Error.h"
 #include "Logging.h"
 #include "Machine/Axes.h"
-#include "Settings.h"  // ReportCommand, anyState
+#include "Protocol.h"  // protocol_execute_realtime
+#include "Settings.h"  // ReportCommand, UserCommand, anyState
+#include "State.h"     // state_is
+#include "System.h"    // get_axis_steps, sys
 
 #include <cstring>
 
@@ -22,6 +25,35 @@ namespace {
     Error read_encoders(const char* value, AuthenticationLevel auth_level, Channel& out) {
         if (instance) {
             instance->report(out);
+        }
+        return Error::Ok;
+    }
+
+    // Commanded position for the measurement; called by the sampler task
+    int32_t read_axis_steps(int axis) {
+        return get_axis_steps(axis_t(axis));
+    }
+
+    // $EB and $EE are UserCommands, so the planner is already drained here,
+    // but a jog can still be executing its last segments
+    void wait_for_jog_end() {
+        while (state_is(State::Jog) && !sys.abort()) {
+            protocol_execute_realtime();
+        }
+    }
+
+    Error begin_command(const char* value, AuthenticationLevel auth_level, Channel& out) {
+        if (instance) {
+            wait_for_jog_end();
+            instance->begin_measurement(out);
+        }
+        return Error::Ok;
+    }
+
+    Error end_command(const char* value, AuthenticationLevel auth_level, Channel& out) {
+        if (instance) {
+            wait_for_jog_end();
+            instance->end_measurement(out);
         }
         return Error::Ok;
     }
@@ -81,6 +113,8 @@ void LinearEncoders::init() {
     if (!command_registered) {
         command_registered = true;
         new ReportCommand("ER", "Encoder/Read", read_encoders, anyState);
+        new UserCommand("EB", "Encoder/Begin", begin_command, anyState);
+        new UserCommand("EE", "Encoder/End", end_command, anyState);
     }
 
     esp_err_t err = LinearEncoder::set_sample_period_us(_sample_period_us);
@@ -147,6 +181,60 @@ void LinearEncoders::report(Channel& out) {
         const int32_t counts = a->_encoder.counts_now();
         // LogStream appends the closing ] itself
         log_stream(out, "[ENC:" << axis_name(axis) << " mm=" << setprecision(3) << a->_encoder.counts_to_mm(counts) << " counts=" << counts);
+    }
+    if (!any) {
+        log_stream(out, "[ENC:none");
+    }
+}
+
+void LinearEncoders::begin_measurement(Channel& out) {
+    bool any = false;
+    for (axis_t axis = X_AXIS; axis < MAX_N_AXIS; ++axis) {
+        LinearEncoderAxis* a = _axis[axis];
+        if (!a || !a->_encoder.running()) {
+            continue;
+        }
+        if (axis >= Machine::Axes::_numberAxis || !Machine::Axes::_axis[axis]) {
+            log_stream(out, "[ENC:" << axis_name(axis) << " no such axis in axes:");
+            continue;
+        }
+        a->_measured_steps_per_mm = Machine::Axes::_axis[axis]->_stepsPerMm;
+        esp_err_t err             = a->_encoder.start_accuracy(read_axis_steps, int(axis), 1000.0 / a->_measured_steps_per_mm);
+        if (err != ESP_OK) {
+            log_stream(out, "[ENC:" << axis_name(axis) << " start failed, error " << int(err));
+            continue;
+        }
+        any = true;
+        log_stream(out, "[ENC:" << axis_name(axis) << " measuring");
+    }
+    if (!any) {
+        log_stream(out, "[ENC:none");
+    }
+}
+
+void LinearEncoders::end_measurement(Channel& out) {
+    bool any = false;
+    for (axis_t axis = X_AXIS; axis < MAX_N_AXIS; ++axis) {
+        LinearEncoderAxis* a = _axis[axis];
+        if (!a || !a->_encoder.running()) {
+            continue;
+        }
+        any = true;
+        LeAccuracy r;
+        if (!a->_encoder.stop_accuracy(r)) {
+            log_stream(out, "[ENC:" << axis_name(axis) << " not measuring");
+            continue;
+        }
+        const float spm     = a->_measured_steps_per_mm;
+        const float at_mm   = float(r.ref_at_max) / spm;  // same frame as MPos
+        const float cmd_mm  = float(r.ref_last - r.ref0) / spm;
+        const float enc_mm  = a->_encoder.counts_to_mm(r.pos_last - r.pos0);
+        const float seconds = float(r.time_us) * 1e-6f;
+        log_stream(out,
+                   "[ENC:" << axis_name(axis) << " max_um=" << setprecision(1) << r.max_err_um() << " avg_um=" << setprecision(1)
+                           << r.avg_abs_um() << " at_mm=" << setprecision(3) << at_mm << " cmd_mm=" << setprecision(3) << cmd_mm
+                           << " enc_mm=" << setprecision(3) << enc_mm << " samples=" << r.samples << " time_s=" << setprecision(1)
+                           << seconds << " max_gap_us=" << r.max_gap_us);
     }
     if (!any) {
         log_stream(out, "[ENC:none");

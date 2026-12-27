@@ -23,6 +23,7 @@ public:
     uint32_t _glitch_ns    = 100;
 
     LinearEncoder _encoder;
+    float         _measured_steps_per_mm = 0;  // steps_per_mm when the measurement began
 
     void group(Configuration::HandlerBase& handler) override;
 };
@@ -42,6 +43,10 @@ public:
 
     // Writes one line per configured axis
     void report(Channel& out);
+
+    // Accuracy measurement: commanded position (axis steps) minus encoder, on every sample
+    void begin_measurement(Channel& out);
+    void end_measurement(Channel& out);
 
 private:
     void start_axis(axis_t axis);

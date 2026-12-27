@@ -21,3 +21,19 @@ public:
         list().push_back(this);
     }
 };
+
+/* Как в FluidNC: перед такой командой планировщик уже опустошён (здесь это не моделируется) */
+class UserCommand {
+public:
+    static std::vector<UserCommand*>& list() {
+        static std::vector<UserCommand*> l;
+        return l;
+    }
+    const char*   grbl_name;
+    const char*   name;
+    fake_action_t action;
+    bool (*checker)();
+    UserCommand(const char* g, const char* n, fake_action_t a, bool (*c)()) : grbl_name(g), name(n), action(a), checker(c) {
+        list().push_back(this);
+    }
+};

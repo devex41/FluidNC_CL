@@ -20,6 +20,7 @@
 #include <stdint.h>
 #include "driver/pulse_cnt.h"
 #include "esp_err.h"
+#include "linear_encoder_accuracy.h"
 #include "linear_encoder_capture.h"
 #include "linear_encoder_tracker.h"
 
@@ -55,6 +56,9 @@ struct LinearEncoderSamplerStats
     uint32_t late;      /* интервалов длиннее двух периодов */
     uint32_t max_cb_us; /* самая долгая обработка опроса */
 };
+
+/* Задание для замера точности. Вызывается из задачи опроса под спинлоком: только прочитать переменную. */
+typedef int32_t (*LeReferenceFn)(int arg);
 
 class LinearEncoder
 {
@@ -96,6 +100,12 @@ public:
     const LeCapture &capture() const { return _cap; } /* читать только после capture_done() */
     int32_t capture_start_counts() const;               /* положение первого отсчёта относительно zero() */
 
+    /* ---- ошибка "задание - линейка" на каждом опросе ---- */
+    /* ref(arg) читается в тот же момент, что и счётчик. Повторный вызов начинает замер заново. */
+    esp_err_t start_accuracy(LeReferenceFn ref, int arg, double ref_um_per_unit);
+    /* Добавить последний отсчёт и забрать итог; false - замер не шёл. */
+    bool stop_accuracy(LeAccuracy &result);
+
     /* Наибольшее приращение между опросами с begin(); потеря счёта - от LE_PCNT_LIMIT/2. */
     int32_t max_step_counts() const;
 
@@ -118,6 +128,9 @@ private:
     EncoderTracker _trk; /* под общим спинлоком */
     LeCapture _cap;      /* под общим спинлоком, после done() только чтение */
     uint32_t _t_us = 0;  /* время последнего опроса, под спинлоком */
+    LeAccuracy _acc;     /* под общим спинлоком */
+    LeReferenceFn _ref = nullptr;
+    int _ref_arg = 0;
 
     pcnt_unit_handle_t _unit = nullptr;
     pcnt_channel_handle_t _chan[2] = {nullptr, nullptr};

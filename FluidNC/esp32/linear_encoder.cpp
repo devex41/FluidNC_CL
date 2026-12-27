@@ -41,8 +41,11 @@ void LinearEncoder::sampler_callback(void *)
         if (e) {
             int raw = 0;
             pcnt_unit_get_count(e->_unit, &raw);
+            /* задание - сразу после счётчика, чтобы оба относились к одному моменту */
+            const int32_t ref = e->_acc.active ? e->_ref(e->_ref_arg) : 0;
             const uint32_t t = (uint32_t)esp_timer_get_time();
             e->_trk.update(raw, t);
+            e->_acc.push(ref, e->_trk.pos, t);
             e->_cap.push(e->_trk.pos, t);
             e->_t_us = t;
             e->_pos_raw = e->_trk.pos; /* одиночная 32-битная запись */
@@ -224,6 +227,7 @@ void LinearEncoder::end()
     }
     _running = false;
     _cap.stop();
+    _acc.active = false;
     portEXIT_CRITICAL(&s_lock);
 
     if (--s_count == 0) esp_timer_stop(s_timer);
@@ -308,6 +312,40 @@ bool LinearEncoder::capture_done() const
 int32_t LinearEncoder::capture_start_counts() const
 {
     return (int32_t)((uint32_t)_cap.first_pos() - (uint32_t)_origin);
+}
+
+esp_err_t LinearEncoder::start_accuracy(LeReferenceFn ref, int arg, double ref_um_per_unit)
+{
+    if (!_running) return ESP_ERR_INVALID_STATE;
+    if (!ref || !(ref_um_per_unit > 0.0)) return ESP_ERR_INVALID_ARG;
+    const int64_t ref_scale = LeAccuracy::scale_q16(ref_um_per_unit);
+    const int64_t pos_scale = LeAccuracy::scale_q16(_cfg.um_per_count);
+
+    portENTER_CRITICAL(&s_lock);
+    _ref     = ref;
+    _ref_arg = arg;
+    int raw  = 0;
+    pcnt_unit_get_count(_unit, &raw);
+    const int32_t r = ref(arg);
+    _acc.start(r, _trk.peek(raw), (uint32_t)esp_timer_get_time(), ref_scale, pos_scale);
+    portEXIT_CRITICAL(&s_lock);
+    return ESP_OK;
+}
+
+bool LinearEncoder::stop_accuracy(LeAccuracy &result)
+{
+    portENTER_CRITICAL(&s_lock);
+    const bool was = _running && _acc.active;
+    if (was) {
+        int raw = 0;
+        pcnt_unit_get_count(_unit, &raw);
+        const int32_t r = _ref(_ref_arg);
+        _acc.push(r, _trk.peek(raw), (uint32_t)esp_timer_get_time());
+        _acc.active = false;
+        result      = _acc;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    return was;
 }
 
 int32_t LinearEncoder::max_step_counts() const
