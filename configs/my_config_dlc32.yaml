@@ -207,5 +207,5 @@ linear_encoders:
     b_pin: gpio.19
     um_per_count: 1.0
     invert: false
-    pullup: true
+    pullup: false
     glitch_ns: 100
